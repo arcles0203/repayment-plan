@@ -10,6 +10,8 @@
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <!-- Google Fonts -->
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <!-- LZ-String for high-ratio URL compression -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/lz-string/1.5.0/lz-string.min.js"></script>
     <style>
         body {
             font-family: 'Inter', sans-serif, "Hiragino Kaku Gothic ProN", "Meiryo";
@@ -182,6 +184,66 @@
 
     </main>
 
+    <!-- Share URL Modal (SMS-Safe & Shortened) -->
+    <div id="share-modal" class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 hidden flex items-center justify-center p-4">
+        <div class="bg-white rounded-2xl shadow-2xl max-w-md w-full p-5 sm:p-6 space-y-4 border border-slate-200">
+            <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+                <h3 class="text-base sm:text-lg font-bold text-slate-900 flex items-center gap-2">
+                    <i class="fa-solid fa-link text-emerald-600"></i> SMS対応 共有URL発行
+                </h3>
+                <button id="btn-close-modal" class="text-slate-400 hover:text-slate-600 p-1">
+                    <i class="fa-solid fa-xmark text-lg"></i>
+                </button>
+            </div>
+
+            <div class="space-y-3">
+                <div class="bg-emerald-50 border border-emerald-200 rounded-xl p-3 text-xs text-emerald-800 space-y-1">
+                    <p class="font-bold flex items-center gap-1.5">
+                        <i class="fa-solid fa-circle-check text-emerald-600"></i> ショートメール（SMS）リンク切れ対策済み
+                    </p>
+                    <p class="text-[11px] leading-relaxed text-emerald-700">
+                        リンク切れの原因となる「?」や「=」を排除し、変更箇所のみを圧縮してURLを極限まで短縮しました。
+                    </p>
+                </div>
+
+                <div>
+                    <div class="flex items-center justify-between mb-1">
+                        <label class="text-xs font-semibold text-slate-600">発行された共有URL</label>
+                        <span id="url-length-badge" class="text-[11px] font-medium px-2 py-0.5 rounded-full bg-slate-100 text-slate-600">
+                            0文字
+                        </span>
+                    </div>
+                    <div class="flex items-center gap-2">
+                        <input type="text" id="share-url-input" readonly 
+                            class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-xs text-slate-700 font-mono focus:outline-none select-all">
+                        <button id="btn-copy-modal-url" 
+                            class="shrink-0 px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-lg shadow transition flex items-center gap-1.5">
+                            <i class="fa-regular fa-copy"></i> コピー
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Optional External Shortener (is.gd API) -->
+                <div class="pt-2 border-t border-slate-100">
+                    <div class="flex items-center justify-between">
+                        <span class="text-[11px] text-slate-500">さらに短くしたい場合（外部短縮サービス）:</span>
+                        <button id="btn-external-shorten" 
+                            class="px-2.5 py-1 text-xs bg-slate-800 hover:bg-slate-700 text-white font-medium rounded-lg transition flex items-center gap-1">
+                            <i class="fa-solid fa-compress"></i> 超短縮URLに変換
+                        </button>
+                    </div>
+                    <p id="shorten-status" class="text-[11px] text-slate-500 mt-1 hidden"></p>
+                </div>
+            </div>
+
+            <div class="pt-2 flex justify-end">
+                <button id="btn-close-modal-footer" class="w-full sm:w-auto px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-lg transition">
+                    閉じる
+                </button>
+            </div>
+        </div>
+    </div>
+
     <!-- App Logic JavaScript -->
     <script>
         // State Management
@@ -192,26 +254,23 @@
             rows: [] // Array of { id, date, amount, isCustomAmount, balance, bgClass }
         };
 
-        // Predefined background color highlights for table rows
+        // Predefined background color highlights with short index codes for URL compression
         const COLOR_OPTIONS = [
-            { id: 'none', label: 'なし', bgClass: 'bg-white', badgeClass: 'bg-slate-200 border-slate-300' },
-            { id: 'yellow', label: '黄色(日付注意)', bgClass: 'bg-amber-100/70', badgeClass: 'bg-amber-300' },
-            { id: 'emerald', label: '緑色', bgClass: 'bg-emerald-100/70', badgeClass: 'bg-emerald-300' },
-            { id: 'sky', label: '水色', bgClass: 'bg-sky-100/70', badgeClass: 'bg-sky-300' },
-            { id: 'rose', label: 'ピンク(注意)', bgClass: 'bg-rose-100/70', badgeClass: 'bg-rose-300' },
-            { id: 'purple', label: '紫', bgClass: 'bg-purple-100/70', badgeClass: 'bg-purple-300' }
+            { id: 'none', code: 0, label: 'なし', bgClass: 'bg-white', badgeClass: 'bg-slate-200 border-slate-300' },
+            { id: 'yellow', code: 1, label: '黄色(日付注意)', bgClass: 'bg-amber-100/70', badgeClass: 'bg-amber-300' },
+            { id: 'emerald', code: 2, label: '緑色', bgClass: 'bg-emerald-100/70', badgeClass: 'bg-emerald-300' },
+            { id: 'sky', code: 3, label: '水色', bgClass: 'bg-sky-100/70', badgeClass: 'bg-sky-300' },
+            { id: 'rose', code: 4, label: 'ピンク(注意)', bgClass: 'bg-rose-100/70', badgeClass: 'bg-rose-300' },
+            { id: 'purple', code: 5, label: '紫', bgClass: 'bg-purple-100/70', badgeClass: 'bg-purple-300' }
         ];
 
         /**
          * Determines effective row background class taking past dates into account
          */
         function getEffectiveRowBgClass(row) {
-            // If user explicitly picked a color other than white/none, prioritize it
             if (row.bgClass && row.bgClass !== 'bg-white') {
                 return row.bgClass;
             }
-            
-            // Check if date is in the past or today
             if (row.date) {
                 const today = new Date();
                 today.setHours(0, 0, 0, 0);
@@ -219,7 +278,7 @@
                 rowDate.setHours(0, 0, 0, 0);
 
                 if (rowDate <= today) {
-                    return 'bg-slate-200/60 opacity-75'; // Soft grey for completed dates
+                    return 'bg-slate-200/60 opacity-75';
                 }
             }
             return 'bg-white';
@@ -235,14 +294,25 @@
             document.getElementById('btn-recalculate').addEventListener('click', generateFullScheduleFromInputs);
             document.getElementById('btn-evenly-split').addEventListener('click', resetCustomAmountsAndRecalculate);
             document.getElementById('btn-reset-colors').addEventListener('click', resetAllRowColors);
-            document.getElementById('btn-share-url').addEventListener('click', shareUrlWithState);
+            document.getElementById('btn-share-url').addEventListener('click', openShareModal);
             
             const btnMobile = document.getElementById('btn-share-url-mobile');
             if (btnMobile) {
-                btnMobile.addEventListener('click', shareUrlWithState);
+                btnMobile.addEventListener('click', openShareModal);
             }
 
-            // Check URL parameters first, otherwise generate initial state
+            // Modal event listeners
+            document.getElementById('btn-close-modal').addEventListener('click', closeShareModal);
+            document.getElementById('btn-close-modal-footer').addEventListener('click', closeShareModal);
+            document.getElementById('btn-copy-modal-url').addEventListener('click', copyModalUrlToClipboard);
+            document.getElementById('btn-external-shorten').addEventListener('click', shortenUrlExternally);
+
+            // Listen for hash changes (e.g. if user pastes a new hash URL)
+            window.addEventListener('hashchange', () => {
+                loadStateFromUrl();
+            });
+
+            // Check URL hash/parameters first, otherwise generate initial state
             if (!loadStateFromUrl()) {
                 generateFullScheduleFromInputs();
             }
@@ -280,7 +350,66 @@
                 });
             }
 
-            // Adjust last row to make exact balance 0
+            // Apply initial custom overrides when default start date (2026-09-30) is used
+            if (dateInput === '2026-09-30') {
+                const INITIAL_PRESETS = {
+                    '2026-09-30': { amount: 0 },
+                    '2026-10-11': { amount: 10000 },
+                    '2026-10-30': { amount: 40000 },
+                    '2026-11-11': { amount: 0 },
+                    '2026-11-30': { amount: 0 },
+                    '2026-12-11': { amount: 0 },
+                    '2026-12-30': { newDate: '2026-12-29', amount: 145000, bgClass: 'bg-rose-100/70' },
+                    '2027-01-11': { newDate: '2027-01-12', amount: 35000, bgClass: 'bg-amber-100/70' },
+                    '2027-01-30': { newDate: '2027-02-01', amount: 35000, bgClass: 'bg-amber-100/70' },
+                    '2027-02-11': { newDate: '2027-02-12', amount: 35000, bgClass: 'bg-amber-100/70' },
+                    '2027-02-28': { newDate: '2027-02-26', amount: 35000, bgClass: 'bg-amber-100/70' },
+                    '2027-03-11': { amount: 35000 },
+                    '2027-03-30': { amount: 35000 },
+                    '2027-04-11': { newDate: '2027-04-12', amount: 35000, bgClass: 'bg-amber-100/70' },
+                    '2027-04-30': { amount: 35000 },
+                    '2027-05-11': { amount: 35000 },
+                    '2027-05-30': { amount: 35000 },
+                    '2027-06-11': { amount: 35000 },
+                    '2027-06-30': { amount: 35000 },
+                    '2027-07-11': { newDate: '2027-07-12', amount: 35000, bgClass: 'bg-amber-100/70' },
+                    '2027-07-30': { newDate: '2027-08-02', amount: 35000, bgClass: 'bg-amber-100/70' },
+                    '2027-08-11': { newDate: '2027-08-12', amount: 35000, bgClass: 'bg-amber-100/70' },
+                    '2027-08-30': { amount: 35000 },
+                    '2027-09-11': { newDate: '2027-09-13', amount: 35000, bgClass: 'bg-amber-100/70' },
+                    '2027-09-30': { amount: 35000 },
+                    '2027-10-11': { newDate: '2027-10-12', amount: 35000, bgClass: 'bg-amber-100/70' },
+                    '2027-10-30': { newDate: '2027-11-02', amount: 35000, bgClass: 'bg-amber-100/70' },
+                    '2027-11-11': { amount: 35000 },
+                    '2027-11-30': { amount: 35000 },
+                    '2027-12-11': { newDate: '2027-12-13', amount: 35000, bgClass: 'bg-amber-100/70' },
+                    '2027-12-30': { amount: 35000 },
+                    '2028-01-11': { amount: 35000 },
+                    '2028-01-30': { amount: 35000 },
+                    '2028-02-11': { newDate: '2028-02-14', amount: 35000, bgClass: 'bg-rose-100/70' },
+                    '2028-02-29': { amount: 35000, bgClass: 'bg-rose-100/70' },
+                    '2028-03-11': { newDate: '2028-03-13', amount: 35000, bgClass: 'bg-rose-100/70' },
+                    '2028-03-30': { newDate: '2028-03-31', amount: 35000, bgClass: 'bg-rose-100/70' },
+                    '2028-04-11': { bgClass: 'bg-rose-100/70' }
+                };
+
+                appState.rows.forEach(row => {
+                    const preset = INITIAL_PRESETS[row.date];
+                    if (preset) {
+                        if (preset.newDate) {
+                            row.date = preset.newDate;
+                        }
+                        if (preset.amount !== undefined) {
+                            row.amount = preset.amount;
+                            row.isCustomAmount = true;
+                        }
+                        if (preset.bgClass) {
+                            row.bgClass = preset.bgClass;
+                        }
+                    }
+                });
+            }
+
             redistributeRemainingDebt(0);
             renderTable();
         }
@@ -294,19 +423,16 @@
 
             let [y, m, d] = startDateStr.split('-').map(Number);
             let curYear = y;
-            let curMonth = m - 1; // 0-indexed month (0: Jan, 1: Feb, etc.)
+            let curMonth = m - 1;
             let curDay = d;
 
             for (let i = 1; i < count; i++) {
                 if (curDay < 11) {
-                    // Next payment is 11th of current month
                     curDay = 11;
                 } else if (curDay === 11) {
-                    // Next payment is 30th (or last day of month) of current month
                     const lastDayOfCurMonth = new Date(curYear, curMonth + 1, 0).getDate();
                     curDay = Math.min(30, lastDayOfCurMonth);
                 } else {
-                    // 30th or last day (e.g., Feb 28): move to 11th of next month
                     curMonth += 1;
                     if (curMonth > 11) {
                         curMonth = 0;
@@ -327,13 +453,11 @@
         function redistributeRemainingDebt(fromIndex = 0) {
             let currentBalance = appState.initialDebt;
 
-            // Subtract amounts up to fromIndex
             for (let i = 0; i < fromIndex; i++) {
                 currentBalance -= appState.rows[i].amount;
                 appState.rows[i].balance = currentBalance;
             }
 
-            // Calculate remaining count and remaining balance
             const remainingRows = appState.rows.slice(fromIndex);
             let customSum = 0;
             let nonCustomCount = 0;
@@ -358,7 +482,6 @@
                         row.amount = baseAmount;
                     }
 
-                    // For the last row, adjust to reach exact zero if possible
                     if (i === appState.rows.length - 1) {
                         const prevBalance = (i > 0) ? appState.rows[i - 1].balance : appState.initialDebt;
                         row.amount = Math.max(0, prevBalance);
@@ -453,7 +576,7 @@
             appState.rows.forEach((row, index) => {
                 const effectiveBgClass = getEffectiveRowBgClass(row);
 
-                // --- 1. Desktop Row HTML ---
+                // Desktop Row HTML
                 const tr = document.createElement('tr');
                 tr.className = `${effectiveBgClass} hover:bg-slate-50/80 transition-colors`;
                 tr.innerHTML = `
@@ -481,7 +604,7 @@
                 `;
                 tbody.appendChild(tr);
 
-                // --- 2. Mobile Card HTML (No horizontal scroll) ---
+                // Mobile Card HTML
                 const card = document.createElement('div');
                 card.className = `p-3 sm:hidden ${effectiveBgClass} transition-colors space-y-2`;
                 card.innerHTML = `
@@ -533,7 +656,6 @@
          * Binds change and focus blur events for input fields and selects
          */
         function bindTableEvents() {
-            // Amount Change Listener
             document.querySelectorAll('.row-amount-input').forEach(input => {
                 const handleAmountChange = (e) => {
                     const idx = parseInt(e.target.dataset.index, 10);
@@ -546,13 +668,10 @@
 
                 input.addEventListener('change', handleAmountChange);
                 input.addEventListener('keydown', (e) => {
-                    if (e.key === 'Enter') {
-                        e.target.blur();
-                    }
+                    if (e.key === 'Enter') e.target.blur();
                 });
             });
 
-            // Date Change Listener
             document.querySelectorAll('.row-date-input').forEach(input => {
                 input.addEventListener('change', (e) => {
                     const idx = parseInt(e.target.dataset.index, 10);
@@ -560,13 +679,10 @@
                     renderTable();
                 });
                 input.addEventListener('keydown', (e) => {
-                    if (e.key === 'Enter') {
-                        e.target.blur();
-                    }
+                    if (e.key === 'Enter') e.target.blur();
                 });
             });
 
-            // Color Select Listener
             document.querySelectorAll('.row-color-select').forEach(select => {
                 select.addEventListener('change', (e) => {
                     const idx = parseInt(e.target.dataset.index, 10);
@@ -578,25 +694,64 @@
         }
 
         /**
-         * Encodes appState into base64 URL query string
+         * ====================================================================
+         * SMS-SAFE ULTRA-COMPACT URL ENCODING & DECODING
+         * - Avoids '?' and '=' completely by using URL Hash (#) and URL-safe Base64
+         * - Uses Delta Encoding: stores only differences from default schedule
+         * - Compresses payload with LZ-String
+         * ====================================================================
          */
+        function toUrlSafeBase64(str) {
+            return str.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+        }
+
+        function fromUrlSafeBase64(str) {
+            let b64 = str.replace(/-/g, '+').replace(/_/g, '/');
+            while (b64.length % 4) {
+                b64 += '=';
+            }
+            return b64;
+        }
+
         function getShareableUrl() {
             try {
-                const compactState = {
-                    d: appState.initialDebt,
-                    s: appState.startDate,
-                    c: appState.payCount,
-                    r: appState.rows.map(r => [
-                        r.date,
-                        r.amount,
-                        r.isCustomAmount ? 1 : 0,
-                        r.bgClass !== 'bg-white' ? r.bgClass : ''
-                    ])
-                };
-                const jsonStr = JSON.stringify(compactState);
-                const encoded = btoa(encodeURIComponent(jsonStr));
-                const baseUrl = window.location.href.split('?')[0];
-                return `${baseUrl}?state=${encoded}`;
+                // Generate default dates to detect which dates were manually modified
+                const defaultDates = generatePaymentDates(appState.startDate, appState.payCount);
+
+                // Collect ONLY modified rows (Delta encoding)
+                // Format per modified row: [index, customAmount (or -1), customDate (or ""), colorCode (or 0)]
+                const deltas = [];
+                appState.rows.forEach((r, idx) => {
+                    const isDateChanged = r.date !== defaultDates[idx];
+                    const colorObj = COLOR_OPTIONS.find(c => c.bgClass === r.bgClass);
+                    const colorCode = colorObj ? colorObj.code : 0;
+
+                    if (r.isCustomAmount || isDateChanged || colorCode !== 0) {
+                        deltas.push([
+                            idx,
+                            r.isCustomAmount ? r.amount : -1,
+                            isDateChanged ? r.date.replace(/-/g, '') : '', // YYYYMMDD (compact)
+                            colorCode
+                        ]);
+                    }
+                });
+
+                // Compact array payload: [initialDebt, startDate(YYYYMMDD), payCount, deltas]
+                const compactPayload = [
+                    appState.initialDebt,
+                    appState.startDate.replace(/-/g, ''),
+                    appState.payCount,
+                    deltas
+                ];
+
+                const jsonStr = JSON.stringify(compactPayload);
+                // Compress with LZString and convert to strict URL-safe characters [A-Za-z0-9-_]
+                const compressed = LZString.compressToBase64(jsonStr);
+                const urlSafeToken = toUrlSafeBase64(compressed);
+
+                // Strip any existing '?' or '#' so the link is clean and SMS-safe
+                const baseUrl = window.location.href.split(/[?#]/)[0];
+                return `${baseUrl}#${urlSafeToken}`;
             } catch (err) {
                 console.error("URL Encoding Error", err);
                 return window.location.href;
@@ -604,52 +759,118 @@
         }
 
         /**
-         * Restores appState from URL parameters
+         * Restores appState from URL Hash (#) or legacy '?state=' parameter
          */
         function loadStateFromUrl() {
+            // 1. Check new SMS-safe Hash format (#token)
+            const hash = window.location.hash;
+            if (hash && hash.length > 1) {
+                const token = hash.substring(1);
+                try {
+                    const standardB64 = fromUrlSafeBase64(token);
+                    const decompressedJson = LZString.decompressFromBase64(standardB64);
+                    if (decompressedJson) {
+                        const payload = JSON.parse(decompressedJson);
+                        const initDebt = payload[0];
+                        const rawStart = String(payload[1]);
+                        const startDate = `${rawStart.slice(0, 4)}-${rawStart.slice(4, 6)}-${rawStart.slice(6, 8)}`;
+                        const payCount = payload[2];
+                        const deltas = payload[3] || [];
+
+                        appState.initialDebt = initDebt;
+                        appState.startDate = startDate;
+                        appState.payCount = payCount;
+
+                        document.getElementById('init-debt').value = initDebt;
+                        document.getElementById('start-date').value = startDate;
+                        document.getElementById('pay-count').value = payCount;
+
+                        // Reconstruct base schedule
+                        const defaultDates = generatePaymentDates(startDate, payCount);
+                        appState.rows = [];
+                        for (let i = 0; i < payCount; i++) {
+                            appState.rows.push({
+                                id: i + 1,
+                                date: defaultDates[i],
+                                amount: 0,
+                                isCustomAmount: false,
+                                balance: 0,
+                                bgClass: 'bg-white'
+                            });
+                        }
+
+                        // Apply deltas
+                        deltas.forEach(d => {
+                            const idx = d[0];
+                            if (appState.rows[idx]) {
+                                if (d[1] !== -1) {
+                                    appState.rows[idx].amount = d[1];
+                                    appState.rows[idx].isCustomAmount = true;
+                                }
+                                if (d[2]) {
+                                    const rd = String(d[2]);
+                                    appState.rows[idx].date = `${rd.slice(0, 4)}-${rd.slice(4, 6)}-${rd.slice(6, 8)}`;
+                                }
+                                if (d[3]) {
+                                    const cObj = COLOR_OPTIONS.find(c => c.code === d[3]);
+                                    if (cObj) appState.rows[idx].bgClass = cObj.bgClass;
+                                }
+                            }
+                        });
+
+                        redistributeRemainingDebt(0);
+                        renderTable();
+                        showToast('共有URLから計画データを復元しました。', 'info');
+                        return true;
+                    }
+                } catch (err) {
+                    console.error("Hash decode error:", err);
+                }
+            }
+
+            // 2. Fallback: Legacy '?state=' format support (backward compatibility)
             const urlParams = new URLSearchParams(window.location.search);
             const stateParam = urlParams.get('state');
+            if (stateParam) {
+                try {
+                    const decodedJson = decodeURIComponent(atob(stateParam));
+                    const compactState = JSON.parse(decodedJson);
 
-            if (!stateParam) return false;
+                    appState.initialDebt = compactState.d;
+                    appState.startDate = compactState.s;
+                    appState.payCount = compactState.c;
 
-            try {
-                const decodedJson = decodeURIComponent(atob(stateParam));
-                const compactState = JSON.parse(decodedJson);
+                    document.getElementById('init-debt').value = compactState.d;
+                    document.getElementById('start-date').value = compactState.s;
+                    document.getElementById('pay-count').value = compactState.c;
 
-                appState.initialDebt = compactState.d;
-                appState.startDate = compactState.s;
-                appState.payCount = compactState.c;
+                    let runningBal = compactState.d;
+                    appState.rows = compactState.r.map((rowArr, idx) => {
+                        const amt = rowArr[1];
+                        runningBal -= amt;
+                        return {
+                            id: idx + 1,
+                            date: rowArr[0],
+                            amount: amt,
+                            isCustomAmount: rowArr[2] === 1,
+                            balance: runningBal,
+                            bgClass: rowArr[3] || 'bg-white'
+                        };
+                    });
 
-                // Sync UI Input fields
-                document.getElementById('init-debt').value = compactState.d;
-                document.getElementById('start-date').value = compactState.s;
-                document.getElementById('pay-count').value = compactState.c;
-
-                let runningBal = compactState.d;
-                appState.rows = compactState.r.map((rowArr, idx) => {
-                    const amt = rowArr[1];
-                    runningBal -= amt;
-                    return {
-                        id: idx + 1,
-                        date: rowArr[0],
-                        amount: amt,
-                        isCustomAmount: rowArr[2] === 1,
-                        balance: runningBal,
-                        bgClass: rowArr[3] || 'bg-white'
-                    };
-                });
-
-                renderTable();
-                showToast('URLから最新の計画データを復元しました。', 'info');
-                return true;
-            } catch (err) {
-                console.error("State decode error:", err);
-                return false;
+                    renderTable();
+                    showToast('URLから計画データを復元しました。', 'info');
+                    return true;
+                } catch (err) {
+                    console.error("Legacy state decode error:", err);
+                }
             }
+
+            return false;
         }
 
         /**
-         * Updates browser address bar without reload (History replaceState)
+         * Updates browser address bar without reload using SMS-safe hash URL
          */
         function updateBrowserUrlState() {
             if (window.location.protocol === 'blob:' || window.location.protocol === 'about:') return;
@@ -662,22 +883,92 @@
         }
 
         /**
-         * Copies share URL to clipboard
+         * Opens the Share URL Modal and copies URL automatically
          */
-        function shareUrlWithState() {
+        function openShareModal() {
             const shareableUrl = getShareableUrl();
-            const tempInput = document.createElement('input');
-            tempInput.value = shareableUrl;
-            document.body.appendChild(tempInput);
-            tempInput.select();
-            
+            const inputEl = document.getElementById('share-url-input');
+            const badgeEl = document.getElementById('url-length-badge');
+            const statusEl = document.getElementById('shorten-status');
+
+            inputEl.value = shareableUrl;
+            badgeEl.textContent = `${shareableUrl.length}文字`;
+            statusEl.classList.add('hidden');
+            statusEl.textContent = '';
+
+            document.getElementById('share-modal').classList.remove('hidden');
+            copyModalUrlToClipboard();
+        }
+
+        function closeShareModal() {
+            document.getElementById('share-modal').classList.add('hidden');
+        }
+
+        function copyModalUrlToClipboard() {
+            const inputEl = document.getElementById('share-url-input');
+            inputEl.select();
+            inputEl.setSelectionRange(0, 99999);
+
+            if (navigator.clipboard && window.isSecureContext) {
+                navigator.clipboard.writeText(inputEl.value).then(() => {
+                    showToast('SMS対応の短い共有URLをコピーしました！', 'success');
+                }).catch(() => {
+                    fallbackCopy(inputEl);
+                });
+            } else {
+                fallbackCopy(inputEl);
+            }
+        }
+
+        function fallbackCopy(inputEl) {
             try {
                 document.execCommand('copy');
-                showToast('共有URLをクリップボードにコピーしました！', 'success');
+                showToast('SMS対応の短い共有URLをコピーしました！', 'success');
             } catch (err) {
-                showToast('コピーに失敗しました。URLを手動でコピーしてください。', 'error');
+                showToast('コピーに失敗しました。手動でコピーしてください。', 'error');
             }
-            document.body.removeChild(tempInput);
+        }
+
+        /**
+         * Optional: Calls external URL shortener (is.gd) for even shorter links
+         */
+        async function shortenUrlExternally() {
+            const inputEl = document.getElementById('share-url-input');
+            const badgeEl = document.getElementById('url-length-badge');
+            const statusEl = document.getElementById('shorten-status');
+            const btnEl = document.getElementById('btn-external-shorten');
+            const longUrl = inputEl.value;
+
+            if (longUrl.startsWith('blob:') || longUrl.startsWith('file:')) {
+                statusEl.textContent = '※ローカル/プレビュー環境では外部短縮サービスを利用できません。';
+                statusEl.className = 'text-[11px] text-amber-600 mt-1 block';
+                return;
+            }
+
+            btnEl.disabled = true;
+            btnEl.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> 変換中...';
+
+            try {
+                const apiUrl = `https://is.gd/create.php?format=json&url=${encodeURIComponent(longUrl)}`;
+                const res = await fetch(apiUrl);
+                const data = await res.json();
+
+                if (data && data.shorturl) {
+                    inputEl.value = data.shorturl;
+                    badgeEl.textContent = `${data.shorturl.length}文字`;
+                    statusEl.textContent = '超短縮URLに変換し、クリップボードにコピーしました！';
+                    statusEl.className = 'text-[11px] text-emerald-600 font-medium mt-1 block';
+                    copyModalUrlToClipboard();
+                } else {
+                    throw new Error(data.errormessage || '変換エラー');
+                }
+            } catch (err) {
+                statusEl.textContent = '外部短縮サービスに接続できませんでした。上のURLをそのままご利用ください（SMS対応済みです）。';
+                statusEl.className = 'text-[11px] text-rose-600 mt-1 block';
+            } finally {
+                btnEl.disabled = false;
+                btnEl.innerHTML = '<i class="fa-solid fa-compress"></i> 超短縮URLに変換';
+            }
         }
 
         /**
